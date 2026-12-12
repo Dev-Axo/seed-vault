@@ -6,9 +6,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { seedModel, crystalGeometry, frostTexture, iceTexture, iceBlockGeometry, snowPillow, driftGeometry, icicleGeometry, tunnelGeometry, labelTexture } from './models.js';
+import { iceMaterial, backMaterial } from './ice.js';
+import { seedModel, frostTexture, snowPillow, driftGeometry, tunnelGeometry } from './models.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -66,6 +65,19 @@ function radialTexture(inner = 'rgba(255,255,255,1)') {
   gr.addColorStop(0, inner); gr.addColorStop(0.35, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c);
 }
+// the lit panel over the door: a field of facets, some brighter than others
+function facetTexture() {
+  const c = document.createElement('canvas'); c.width = 192; c.height = 288; const g = c.getContext('2d'); const r = rng(31);
+  const n = 6, m = 9, w = c.width / n, h = c.height / m;
+  for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) for (let k = 0; k < 2; k++) {
+    const v = Math.floor(120 + Math.pow(r(), 1.6) * 135); g.fillStyle = `rgb(${v},${v},${v})`;
+    const flip = (i + j) % 2; g.beginPath();
+    if (k === 0) { g.moveTo(i * w, j * h); g.lineTo((i + 1) * w, flip ? j * h : (j + 1) * h); g.lineTo(i * w, (j + 1) * h); }
+    else { g.moveTo((i + 1) * w, (j + 1) * h); g.lineTo(flip ? i * w : (i + 1) * w, flip ? (j + 1) * h : j * h); g.lineTo((i + 1) * w, flip ? j * h : j * h); if (!flip) g.lineTo(i * w, j * h); }
+    g.closePath(); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 function streakTexture(seed) {
   const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d'); const r = rng(seed);
   g.clearRect(0, 0, 256, 256);
@@ -80,12 +92,44 @@ function streakTexture(seed) {
   return new THREE.CanvasTexture(c);
 }
 
+// texture coordinates from the box faces, so a scanned texture keeps its real size on any box
+function boxUV(geo, s = 0.3) {
+  const p = geo.attributes.position, n = geo.attributes.normal, uv = geo.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i));
+    if (ax >= ay && ax >= az) uv.setXY(i, p.getZ(i) * s, p.getY(i) * s); else if (ay >= az) uv.setXY(i, p.getX(i) * s, p.getZ(i) * s); else uv.setXY(i, p.getX(i) * s, p.getY(i) * s);
+  }
+  return geo;
+}
+function scaleUV(geo, sx, sy) { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * sx, uv.getY(i) * sy); return geo; }
+// centre a scanned shape, optionally stand its longest side up, and scale it to a height
+function fitGeometry(src, { height, upright = false, minThick = 0 }) {
+  const g = src.clone(); g.computeBoundingBox();
+  const s = g.boundingBox.getSize(new THREE.Vector3()), c = g.boundingBox.getCenter(new THREE.Vector3());
+  g.translate(-c.x, -c.y, -c.z);
+  if (upright) { if (s.x >= s.y && s.x >= s.z) g.rotateZ(Math.PI / 2); else if (s.z >= s.y) g.rotateX(Math.PI / 2); }
+  g.computeBoundingBox(); g.boundingBox.getSize(s);
+  const k = height / s.y; g.scale(Math.max(k, minThick / s.x), k, Math.max(k, minThick / s.z));
+  g.computeBoundingBox(); g.computeBoundingSphere(); return g;
+}
+// snow settles on whatever faces the sky
+function snowify(mat, amount = 0.5) {
+  const lo = (0.8 - amount * 0.6).toFixed(3), hi = (1.0 - amount * 0.5).toFixed(3);
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      { vec3 wn = inverseTransformDirection(normal, viewMatrix); float sn = smoothstep(${lo}, ${hi}, wn.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.93, 0.96), sn); roughnessFactor = mix(roughnessFactor, 0.93, sn); metalnessFactor *= 1.0 - sn; }`);
+  };
+  mat.customProgramCacheKey = () => `snow${lo}`;
+  return mat;
+}
+
 // how big each seed sits in its crystal
-const SEEDS = { wheat: { scale: 0.78 }, barley: { scale: 0.74 }, sorghum: { scale: 0.76 } };
+const SEEDS = { wheat: { scale: 0.7 }, barley: { scale: 0.62 }, sorghum: { scale: 0.7 } };
 
 export class World {
-  constructor(canvas, { phone = false, reduced = false } = {}) {
-    this.canvas = canvas; this.phone = phone; this.reduced = reduced;
+  constructor(canvas, { phone = false, reduced = false, assets } = {}) {
+    this.canvas = canvas; this.phone = phone; this.reduced = reduced; this.A = assets;
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(window.devicePixelRatio, phone ? 1.3 : 1.6));
     r.toneMapping = THREE.NoToneMapping;
@@ -128,7 +172,7 @@ export class World {
   _lights() {
     this.hemi = new THREE.HemisphereLight('#e9eff5', '#55606d', 0.38); this.scene.add(this.hemi);
     const sun = this.sun = new THREE.DirectionalLight('#fff8f0', 1.15);
-    sun.position.set(-14, 6.5, 3); sun.castShadow = true;
+    sun.position.set(9, 8, 12); sun.castShadow = true;
     sun.shadow.mapSize.set(this.phone ? 1024 : 2048, this.phone ? 1024 : 2048);
     Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -8, near: 1, far: 50 });
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 4;
@@ -149,210 +193,172 @@ export class World {
       tmp.copy(snow).lerp(rock, k * 0.85); col.push(tmp.r, tmp.g, tmp.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const bump = noiseTexture(256, 7, 9); bump.repeat.set(36, 36);
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, bumpMap: bump, bumpScale: 2.2 });
+    scaleUV(geo, 70, 70);
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, normalMap: this.A.tex.snowN, normalScale: new THREE.Vector2(0.75, 0.75) });
     const mesh = new THREE.Mesh(geo, mat); mesh.receiveShadow = true; mesh.castShadow = true;
     this.outside.add(mesh);
   }
 
   _door() {
-    const g = this.door = new THREE.Group(); this.outside.add(g);
-    const r = rng(11);
-    const rows = 9, pitch = 0.6, depthSeg = [0.95, -0.4, -1.75], slit = 0.2, slitRows = 6;
-    const mats = []; const hw = (row) => 1.55 - row * 0.1;
-    for (let row = 0; row < rows; row++) {
-      const y = row * pitch + 0.28 + heightAt(0, 1) * 0;
-      const half = hw(row);
-      const segs = []; // [x0, x1] spans along x
-      if (row < slitRows) { segs.push([-half, -slit], [slit, half]); } else { segs.push([-half, half]); }
-      segs.forEach(([x0, x1]) => {
-        const span = x1 - x0; const n = Math.max(1, Math.round(span / 0.85)); const w = span / n;
-        const shift = (row % 2) * w * 0.5;
-        for (let k = 0; k < n; k++) {
-          let a = x0 + k * w + (k === 0 ? 0 : shift * 0.0), b = a + w;
-          depthSeg.forEach((z, di) => {
-            const zz = z - (row % 2 ? 0.12 : 0) * (di === 0 ? 0 : 1);
-            mats.push({ x: (a + b) / 2, y, z: zz, sx: w - 0.05, sy: pitch - 0.05, sz: 1.3, rz: (r() - 0.5) * 0.035, ry: (r() - 0.5) * 0.03, dy: (r() - 0.5) * 0.02 });
-          });
-        }
-      });
-    }
-    // three cut variants so no two neighbours chip the same way
-    const variants = [3, 21, 47].map((sd) => iceBlockGeometry(sd));
-    const bump = noiseTexture(128, 3, 6);
-    const rough = frostTexture(256, 9); rough.repeat.set(1.6, 1.6);
-    // real ice: the light core inside the door shows through each block, tinted blue by its depth
-    const mat = new THREE.MeshPhysicalMaterial({
-      color: '#ffffff', map: iceTexture(512, 7), vertexColors: true, roughness: 1, roughnessMap: rough, transmission: 0.62, thickness: 1.1, ior: 1.31,
-      attenuationColor: '#a3c2de', attenuationDistance: 1.1, clearcoat: 0.7, clearcoatRoughness: 0.22, bumpMap: bump, bumpScale: 0.9, envMapIntensity: 1.25,
-    });
-    const insts = variants.map((geo) => { const im = new THREE.InstancedMesh(geo, mat, mats.length); im.count = 0; im.castShadow = im.receiveShadow = true; g.add(im); return im; });
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
-    const tint = new THREE.Color(), iceA = new THREE.Color('#ffffff'), iceB = new THREE.Color('#b9d0e4');
-    mats.forEach((b) => {
-      const im = insts[Math.floor(r() * 3)]; e.set((r() - 0.5) * 0.02, b.ry, b.rz); q.setFromEuler(e);
-      m.compose(V(b.x, b.y + b.dy, b.z), q, V(b.sx, b.sy, b.sz)); im.setMatrixAt(im.count, m);
-      tint.copy(iceA).lerp(iceB, Math.pow(r(), 1.6) * 0.85); im.setColorAt(im.count, tint); im.count++;
-    });
-
-    // the light that shows through every seam and the slit
-    const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.35, 1.55, 1.8), fog: false });
-    for (let row = 0; row < rows; row++) {
-      const half = hw(row) - 0.07; const core = new THREE.Mesh(new THREE.BoxGeometry(half * 2, pitch, 3.3), coreMat);
-      core.position.set(0, row * pitch + 0.28, -0.42); g.add(core);
-    }
-    // a cap so the stack reads as solid from above
-    const capW = hw(rows) * 2 + 0.1, capY = rows * pitch + 0.06;
-    const cap = new THREE.Mesh(variants[1], mat); cap.scale.set(capW, 0.22, 4.1);
-    cap.position.set(0, capY, -0.42); cap.castShadow = true; g.add(cap);
-    const snowMat = new THREE.MeshStandardMaterial({ color: '#eef2f6', roughness: 0.93, bumpMap: noiseTexture(256, 4, 5), bumpScale: 1.2 });
-    const pillow = new THREE.Mesh(snowPillow(capW + 0.14, 4.25, 5), snowMat); pillow.position.set(0, capY + 0.1, -0.42); pillow.castShadow = pillow.receiveShadow = true; g.add(pillow);
-
-    // icicles: along the cap's front edge, and in front of the lit slit
-    const iceMat = new THREE.MeshPhysicalMaterial({ color: '#bcd1e4', roughness: 0.08, clearcoat: 1, envMapIntensity: 1.7, emissive: '#9fc2e2', emissiveIntensity: 0.06 });
-    const hang = [];
-    for (let k = 0; k < 9; k++) hang.push([-capW / 2 + 0.08 + (k / 8) * (capW - 0.16) + (r() - 0.5) * 0.05, capY - 0.1, 1.6, 0.08 + Math.pow(r(), 1.5) * 0.55, 0.022 + r() * 0.02]);
-    const slitTop = slitRows * pitch + 0.28 - pitch / 2;
-    [-0.13, -0.04, 0.05, 0.14].forEach((x) => hang.push([x + (r() - 0.5) * 0.03, slitTop, 1.52, 0.12 + r() * 0.42, 0.018 + r() * 0.016]));
-    const icicles = new THREE.InstancedMesh(icicleGeometry(), iceMat, hang.length);
-    hang.forEach(([x, y, z, l, w], k) => { m.compose(V(x, y, z), q.identity(), V(w, l, w)); icicles.setMatrixAt(k, m); });
-    icicles.castShadow = true; g.add(icicles);
-
-    const glow = new THREE.PointLight('#cfe7ff', 2.2, 12, 2); glow.position.set(0, 1.6, 2.2); g.add(glow);
-    const pool = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#dff0ff', transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
-    pool.rotation.x = -Math.PI / 2; pool.position.set(0, heightAt(0, 3.5) + 0.04, 3.6); g.add(pool);
-    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 4.4), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#ffffff', transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false }));
-    shaft.position.set(0, 1.9, 1.15); g.add(shaft);
+    const A = this.A; const g = this.door = new THREE.Group(); this.outside.add(g);
     g.position.y = heightAt(0, 0.6) - 0.15;
-    // snow banked against the foot of the door by the wind
-    const driftMat = new THREE.MeshStandardMaterial({ color: '#e7ecf1', roughness: 0.95, bumpMap: noiseTexture(256, 6, 4), bumpScale: 1.4 });
-    [[-1.85, 0.5, 1.15, 0.55, 2.3, 0.25, 2], [1.8, -0.3, 0.95, 0.46, 2.7, -0.2, 8], [-1.15, 1.95, 0.75, 0.26, 0.95, 0.5, 13], [1.25, 1.75, 0.6, 0.2, 0.8, -0.4, 17]]
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const box = (w, h, d, s = 0.3) => boxUV(new THREE.BoxGeometry(w, h, d), s);
+    const add = (geo, mat, x, y, z, shadow = true) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = o.receiveShadow = shadow; g.add(o); return o; };
+
+    // the portal: a concrete wedge driven into the slope, like the real vault on Svalbard
+    const conc = new THREE.MeshStandardMaterial({ map: A.tex.concD, normalMap: A.tex.concN, normalScale: new THREE.Vector2(1.3, 1.3), color: '#ffffff', roughness: 0.86 });
+    snowify(conc, 0.35);
+    const W = 2.9, H = 6.3, front = 0.9;
+    add(box(W, H, 10), conc, 0, H / 2 - 0.3, front - 5);
+    [-1, 1].forEach((sx) => add(box(0.3, H + 0.1, 0.7), conc, sx * (W / 2 + 0.02), H / 2 - 0.3, front - 0.05)); // side fins
+    add(box(W + 0.5, 0.34, 0.9), conc, 0, H - 0.3, front - 0.1); // lintel
+    add(box(W + 0.34, 0.16, 0.62), conc, 0, 3.05, front + 0.02); // ledge over the door
+
+    // steel doors, left ajar: the light of the vault shows through the gap
+    const steel = new THREE.MeshStandardMaterial({ color: '#4a5661', roughness: 0.5, metalness: 0.7, normalMap: A.tex.concN, normalScale: new THREE.Vector2(0.25, 0.25) });
+    const dark = new THREE.MeshStandardMaterial({ color: '#1f262d', roughness: 0.8 });
+    add(box(1.9, 3.0, 0.1), dark, 0, 1.3, front + 0.0, false);
+    [-1, 1].forEach((sx) => {
+      add(box(0.74, 2.8, 0.07), steel, sx * 0.49, 1.25, front + 0.07);
+      for (let k = 0; k < 3; k++) add(box(0.66, 0.05, 0.03), steel, sx * 0.49, 0.35 + k * 0.9, front + 0.115, false); // ribs
+    });
+    const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.2, 2.6), fog: false });
+    add(new THREE.PlaneGeometry(0.2, 2.8), coreMat, 0, 1.25, front + 0.06, false);
+
+    // the lit panel above the door, cut by steel bars
+    const panelMat = new THREE.MeshBasicMaterial({ map: facetTexture(), color: new THREE.Color(1.45, 1.6, 1.8), fog: false });
+    add(new THREE.PlaneGeometry(1.5, 2.3), panelMat, 0, 4.45, front + 0.012, false);
+    for (let k = 0; k < 6; k++) add(box(1.56, 0.05, 0.06), steel, 0, 3.4 + k * 0.42, front + 0.03, false);
+    [-0.25, 0.25].forEach((x) => add(box(0.05, 2.36, 0.06), steel, x, 4.45, front + 0.03, false));
+
+    // snow: a pillow on the roof and drifts banked against the foot
+    const snowMat = new THREE.MeshStandardMaterial({ color: '#eef2f6', roughness: 0.93, normalMap: A.tex.snowN, normalScale: new THREE.Vector2(0.9, 0.9) });
+    const pillow = add(snowPillow(W + 0.6, 10.2, 5), snowMat, 0, H - 0.2, front - 5);
+    pillow.scale.y = 1.6;
+    const ledgeSnow = add(snowPillow(W + 0.3, 0.6, 9), snowMat, 0, 3.12, front + 0.02); ledgeSnow.scale.y = 0.7;
+    [[-2.0, 1.2, 1.3, 0.6, 2.4, 0.25, 2], [2.05, 0.6, 1.1, 0.5, 2.8, -0.2, 8], [-1.2, 2.2, 0.8, 0.26, 1.0, 0.5, 13], [1.3, 2.0, 0.65, 0.2, 0.85, -0.4, 17]]
       .forEach(([x, z, sx, sy, sz, ry, sd]) => {
-        const dm = new THREE.Mesh(driftGeometry(sd), driftMat); dm.scale.set(sx, sy, sz); dm.rotation.y = ry;
-        dm.position.set(x, heightAt(x, z) - g.position.y - 0.12, z); dm.castShadow = dm.receiveShadow = true; g.add(dm);
+        const dm = add(driftGeometry(sd), snowMat, x, heightAt(x, z) - g.position.y - 0.12, z); dm.scale.set(sx, sy, sz); dm.rotation.y = ry;
       });
+
+    const glow = new THREE.PointLight('#cfe7ff', 2.6, 14, 2); glow.position.set(0, 2.0, 2.6); g.add(glow);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#dff0ff', transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
+    pool.rotation.x = -Math.PI / 2; pool.position.set(0, heightAt(0, 3.5) - g.position.y + 0.04, 3.6); g.add(pool);
+    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 4.2), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#ffffff', transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false }));
+    shaft.position.set(0, 1.6, front + 0.3); g.add(shaft);
+
+    // scanned rock, half buried: big outcrops by the portal, loose boulders on the pad
+    const place = (part, mat, x, z, s, ry, sink = 0.3, rx = 0) => {
+      const geo = part.geometry; geo.computeBoundingBox();
+      const o = new THREE.Mesh(geo, mat); o.scale.setScalar(s); o.rotation.set(rx, ry, 0);
+      o.position.set(x, heightAt(x, z) - geo.boundingBox.min.y * s - sink, z); o.castShadow = o.receiveShadow = true; this.outside.add(o); return o;
+    };
+    // boulders, mostly under snow
+    const r = rng(11);
+    ['rock_07', 'moon_rock_03', 'moon_rock_01'].forEach((n, bi) => {
+      const part = A.models[n][0];
+      const mat = new THREE.MeshStandardMaterial({ color: '#6b7580', roughness: 0.9, normalMap: part.material.normalMap, normalScale: new THREE.Vector2(1.4, 1.4) }); snowify(mat, 0.85);
+      [[4.1, 3.4, 4], [6.8, 7.5, 6], [2.9, 9.2, 3], [-8.5, 1.5, 6], [9.5, 2.0, 9], [-2.2, 11.5, 4], [7.5, 12, 5], [-6, 9, 3],
+        [15, -1, 18], [-14, 4, 15], [13, 8, 11]].forEach(([x, z, s], k) => {
+        if (k % 3 !== bi) return;
+        const base = n === 'rock_07' ? 1 : n === 'moon_rock_03' ? 2.2 : 1.3;
+        const o = place(part, mat, x + (r() - 0.5), z + (r() - 0.5), s * base, r() * 6.28, 0); const hgt = (part.geometry.boundingBox.max.y - part.geometry.boundingBox.min.y) * s * base; o.position.y -= hgt * (s > 12 ? 0.45 : 0.22);
+      });
+    });
   }
 
   _crystals() {
-    this.crystals = [];
+    const A = this.A; this.crystals = [];
     const kinds = ['wheat', 'barley', 'sorghum'];
-    const crystalMat = new THREE.MeshPhysicalMaterial({
-      color: '#f6f9fc', metalness: 0, roughness: 1, roughnessMap: frostTexture(512, 3), transmission: 1, thickness: 1.4, ior: 1.31,
-      attenuationColor: '#9dbcd9', attenuationDistance: 2.8, clearcoat: 1, clearcoatRoughness: 0.05, specularIntensity: 1,
-      dispersion: 3, envMapIntensity: 2.1,
-    });
-    const edgeMat = new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.32 });
-    // facets light up as they turn away from the eye, like real ice catching the room
-    const rimMat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      vertexShader: 'varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
-      fragmentShader: 'varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 2.6); gl_FragColor = vec4(vec3(0.82, 0.9, 1.0) * (0.04 + f * 0.75), 1.0); }',
-    });
-    const addRim = (geo, into) => { const m = new THREE.Mesh(geo, rimMat); m.scale.setScalar(1.004); m.renderOrder = 2; into.add(m); return m; };
+    const picks = [['rock_07', 3.6, 1.9], ['moon_rock_03', 3.7, 1.9], ['moon_rock_01', 3.3, 1.9]];
+    const frost = frostTexture(512, 3);
+    // a small buffer with the far side of each chunk and the seed in it: see ice.js
+    this.backScene = new THREE.Scene(); this.backRT = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType });
+    this.iceRes = new THREE.Vector2(1, 1); this.iceMats = []; this.backPairs = [];
+    const backMat = backMaterial(false), seedBack = backMaterial(true);
+    const proxy = (src, mat) => { const o = new THREE.Mesh(src.geometry, mat); o.matrixAutoUpdate = false; this.backScene.add(o); this.backPairs.push([src, o]); };
     kinds.forEach((kind, i) => {
-      const r = rng(40 + i * 13);
-      const geo = crystalGeometry(r);
+      const [name, height, thick] = picks[i]; const part = A.models[name][0];
+      // a broken chunk of glacier ice: the shape is a scanned rock, stood on end
+      const geo = fitGeometry(part.geometry, { height, upright: true, minThick: thick });
       const g = new THREE.Group(); g.position.set(i % 2 ? 0.6 : -0.3, 0, -400 - i * 42);
-      const shell = new THREE.Mesh(geo, crystalMat); g.add(shell); addRim(geo, g);
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 12), edgeMat);
-      edges.scale.setScalar(1.002); g.add(edges);
-      // two small crystals grown off the main one, low and high, away from the seed
-      // a big and a small one, at different heights, so the cluster never looks symmetrical
-      [[-1, -1.0, 1], [1, i === 1 ? -1.25 : -0.45, 0.62]].forEach(([sx, y, k]) => {
-        const sg = crystalGeometry(r, { radius: 0.3 * k, half: 0.3 * k, tip: 0.64 * k, tipR: 0.1 * k, squash: 0.95 });
-        const sat = new THREE.Mesh(sg, crystalMat); const a = r() * Math.PI * 2;
-        sat.position.set(sx * (0.62 + k * 0.1), y, Math.sin(a) * 0.2); sat.rotation.set((r() - 0.5) * 0.4, a, -sx * (0.5 + r() * 0.25));
-        g.add(sat); const sr = addRim(sg, g); sr.position.copy(sat.position); sr.rotation.copy(sat.rotation);
-        const se = new THREE.LineSegments(new THREE.EdgesGeometry(sg, 12), edgeMat); se.position.copy(sat.position); se.rotation.copy(sat.rotation); g.add(se);
-      });
+      const mat = iceMaterial({ normalMap: part.material.normalMap, frostMap: frost, back: this.backRT.texture, res: this.iceRes, seed: i * 7.3, steps: this.phone ? 14 : 22 });
+      const shell = new THREE.Mesh(geo, mat); shell.renderOrder = 3; g.add(shell); this.iceMats.push([shell, mat]);
+      proxy(shell, backMat);
 
       const seed = seedModel(kind);
-      seed.scale.setScalar(SEEDS[kind].scale); seed.rotation.set(0.35, 0.6, kind === 'barley' ? 0.5 : -0.25);
-      g.add(seed);
+      seed.scale.setScalar(SEEDS[kind].scale); seed.rotation.set(0.35, 0.6, kind === 'barley' ? 0.22 : -0.25); if (kind === 'barley') seed.position.y = -0.25;
+      g.add(seed); proxy(seed.children[0], seedBack);
 
-      const bubbles = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.15, metalness: 0.1 }), 34);
-      const m = new THREE.Matrix4();
-      for (let k = 0; k < 34; k++) {
-        const s = 0.008 + Math.pow(r(), 3) * 0.035; const pos = V((r() - 0.5) * 1.2, (r() - 0.5) * 2.2, (r() - 0.5) * 1.0);
-        m.compose(pos, new THREE.Quaternion(), V(s, s, s)); bubbles.setMatrixAt(k, m);
-      }
-      g.add(bubbles);
-      for (let k = 0; k < 3; k++) {
-        const pl = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), new THREE.MeshBasicMaterial({ map: streakTexture(90 + i * 7 + k), transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-        pl.scale.setScalar(0.75); pl.rotation.set(r() * Math.PI, r() * Math.PI, r() * Math.PI); pl.position.set((r() - 0.5) * 0.3, (r() - 0.5) * 0.8, (r() - 0.5) * 0.2); g.add(pl);
-      }
-      g.userData = { kind, spin: (i % 2 ? -1 : 1) * 0.12, anchors: [V(0.15, 1.55, 0.25), V(0.9, -0.55, 0.25), V(-0.55, -1.25, 0.3)] };
+      g.userData = { kind, spin: (i % 2 ? -1 : 1) * 0.12, anchors: [V(0.1, 1.5, 0.2), V(0.75, -0.5, 0.25), V(-0.55, -1.25, 0.25)] };
       this.inside.add(g); this.crystals.push(g);
     });
-    // far shards in the fog, out of focus
+    // far chunks in the fog, out of focus
+    const shardGeo = fitGeometry(A.models.moon_rock_03[0].geometry, { height: 3, upright: true });
     const shardMat = new THREE.MeshStandardMaterial({ color: '#eef2f6', roughness: 0.25, transparent: true, opacity: 0.22, depthWrite: false });
     const r = rng(5);
     for (let k = 0; k < 16; k++) {
-      const pts = []; for (let j = 0; j < 14; j++) pts.push(V((r() - 0.5) * 1.2, (r() - 0.5) * 3, (r() - 0.5) * 1.0));
-      const sh = new THREE.Mesh(new ConvexGeometry(pts), shardMat);
+      const sh = new THREE.Mesh(shardGeo, shardMat);
       sh.position.set((r() < 0.5 ? -1 : 1) * (11 + r() * 10), (r() - 0.5) * 8, -405 - r() * 110); sh.rotation.set(r() * 3, r() * 3, r() * 3); sh.scale.setScalar(0.6 + r() * 1.4);
       this.inside.add(sh);
     }
   }
 
   _halls() {
-    const g = this.halls = new THREE.Group(); this.inside.add(g);
-    const z0 = -520, len = 120, levels = 5, bay = 4.8, bays = Math.floor(len / bay);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, len + 20), new THREE.MeshStandardMaterial({ color: '#d7dee5', roughness: 0.6, metalness: 0.05 }));
+    const A = this.A; const g = this.halls = new THREE.Group(); this.inside.add(g);
+    const z0 = -520, len = this.phone ? 64 : 100, pitch = 1.66, n = Math.floor(len / pitch);
+    this.hallFade = [];
+    const fade = (mat) => { mat.transparent = true; this.hallFade.push(mat); return mat; };
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+
+    const floorGeo = new THREE.PlaneGeometry(14, len + 20); scaleUV(floorGeo, 5, (len + 20) / 2.8);
+    const floor = new THREE.Mesh(floorGeo, fade(new THREE.MeshStandardMaterial({ map: A.tex.concD, normalMap: A.tex.concN, color: '#ffffff', emissive: '#8f9aa5', emissiveIntensity: 0.35, roughness: 0.72, metalness: 0.05 })));
     floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, z0 - len / 2); g.add(floor);
     // the vault itself: an arch cut through frozen rock
-    const rockTex = noiseTexture(256, 12, 7); rockTex.repeat.set(6, 40);
-    const tunnel = new THREE.Mesh(tunnelGeometry(len + 30), new THREE.MeshStandardMaterial({ color: '#bcc6d0', roughness: 0.95, bumpMap: rockTex, bumpScale: 3, side: THREE.BackSide }));
+    const tunGeo = tunnelGeometry(len + 30); scaleUV(tunGeo, 5, (len + 30) / 3);
+    const tunnel = new THREE.Mesh(tunGeo, fade(new THREE.MeshStandardMaterial({ map: A.tex.rockD, normalMap: A.tex.rockN, normalScale: new THREE.Vector2(1.6, 1.6), color: '#ffffff', emissive: '#9aa5b0', emissiveIntensity: 0.5, roughness: 0.95, side: THREE.BackSide })));
     tunnel.position.set(0, 0.9, z0 - len / 2 - 6); g.add(tunnel);
-    // the tunnel and its floor fade in as the camera reaches the halls, so neither shows behind the crystals
-    this.hallFade = [tunnel, floor]; this.hallFade.forEach((o) => { o.material.transparent = true; });
 
-    // pallet racking: grey uprights, orange beams, steel decks
-    const unit = new THREE.BoxGeometry(1, 1, 1); const m = new THREE.Matrix4(), q = new THREE.Quaternion();
-    const decks = new THREE.InstancedMesh(unit, new THREE.MeshStandardMaterial({ color: '#b6c0c9', roughness: 0.7, metalness: 0.25 }), 2 * bays * levels);
-    const posts = new THREE.InstancedMesh(unit, new THREE.MeshStandardMaterial({ color: '#53606c', roughness: 0.6, metalness: 0.55 }), 2 * (bays + 1) * 2);
-    const beams = new THREE.InstancedMesh(unit, new THREE.MeshStandardMaterial({ color: '#c25a2e', roughness: 0.55, metalness: 0.25 }), 2 * bays * levels * 2);
-    let di = 0, pi = 0, ki = 0;
-    for (const side of [-1, 1]) {
-      const x = side * 2.25, front = x - side * 0.62, back = x + side * 0.62;
-      for (let b = 0; b < bays; b++) {
-        const zc = z0 - b * bay - bay / 2;
-        for (let l = 0; l < levels; l++) {
-          const y = 0.22 + l * 0.62;
-          m.compose(V(x, y, zc), q, V(1.22, 0.025, bay - 0.1)); decks.setMatrixAt(di++, m);
-          for (const bx of [front, back]) { m.compose(V(bx, y - 0.03, zc), q, V(0.05, 0.09, bay - 0.08)); beams.setMatrixAt(ki++, m); }
-        }
-      }
-      for (let b = 0; b <= bays; b++) for (const bx of [front, back]) { m.compose(V(bx, 1.55, z0 - b * bay), q, V(0.07, 3.1, 0.07)); posts.setMatrixAt(pi++, m); }
-    }
-    g.add(decks, posts, beams);
+    // steel shelving, scanned: the long side runs down the aisle
+    const rackPart = A.models.steel_frame_shelves_01[0];
+    const rackGeo = fitGeometry(rackPart.geometry, { height: 3.1 }); rackGeo.rotateY(Math.PI / 2); rackGeo.translate(0, 1.55, 0);
+    const racks = new THREE.InstancedMesh(rackGeo, fade(rackPart.material), n * 2);
+    const shelfY = [0.03, 0.265, 0.5, 0.735, 0.968].map((f) => f * 3.1);
 
-    // sealed boxes, each with its label facing the aisle
-    const r = rng(21);
-    const per = 2 * Math.floor(len / 1.6) * levels * 3;
-    const boxes = new THREE.InstancedMesh(new RoundedBoxGeometry(1, 1, 1, 2, 0.04), new THREE.MeshStandardMaterial({ color: '#e5ebf0', roughness: 0.8 }), per);
-    const labels = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: labelTexture(), roughness: 0.7 }), per);
-    const tint = new THREE.Color(), lq = new THREE.Quaternion();
-    let bi = 0;
-    for (const side of [-1, 1]) {
-      const x = side * 2.25; lq.setFromAxisAngle(UP, -side * Math.PI / 2);
-      for (let z = z0 - 0.4; z > z0 - len + 0.4; z -= 1.6) {
-        for (let l = 0; l < levels; l++) for (let k = 0; k < 3; k++) {
-          if (r() < 0.12 || bi >= per) continue;
-          const w = 0.48 + r() * 0.1, h = 0.32 + r() * 0.16, d = 0.4 + r() * 0.12;
-          const bx = x + (r() - 0.5) * 0.3, by = 0.24 + l * 0.62 + h / 2, bz = z - k * 0.5;
-          m.compose(V(bx, by, bz), q, V(d, h, w)); boxes.setMatrixAt(bi, m);
-          tint.set('#e5ebf0').offsetHSL(0, 0, (r() - 0.5) * 0.08); if (r() < 0.05) tint.set('#c9a777'); boxes.setColorAt(bi, tint);
-          m.compose(V(bx - side * (d / 2 + 0.004), by + (r() - 0.5) * 0.04, bz + (r() - 0.5) * 0.06), lq, V(w * 0.56, h * 0.5, 1)); labels.setMatrixAt(bi, m);
-          bi++;
-        }
-      }
+    const boxPart = A.models.cardboard_box_01[0], cratePart = A.models.plastic_crate_02[0];
+    const boxGeo = fitGeometry(boxPart.geometry, { height: 0.46 }); boxGeo.translate(0, 0.23, 0);
+    const crateGeo = fitGeometry(cratePart.geometry, { height: 0.3 }); crateGeo.translate(0, 0.15, 0);
+    const boxes = new THREE.InstancedMesh(boxGeo, fade(boxPart.material), n * 2 * 10);
+    const crates = new THREE.InstancedMesh(crateGeo, fade(cratePart.material), n * 2 * 3);
+    boxPart.material.color.set('#d9d4cc'); // paler, colder cardboard
+    const r = rng(21); let ri = 0, bi = 0, ci = 0;
+    for (const side of [-1, 1]) for (let k = 0; k < n; k++) {
+      const x = side * 2.15, z = z0 - 0.9 - k * pitch;
+      m.compose(V(x, 0, z), q.identity(), V(1, 1, 1)); racks.setMatrixAt(ri++, m);
+      shelfY.forEach((y, l) => [-0.4, 0.4].forEach((dz) => {
+        if (r() < 0.1) return;
+        const crate = r() < 0.12; const s = 0.92 + r() * 0.14;
+        e.set(0, (r() - 0.5) * 0.14 + (r() < 0.5 ? Math.PI : 0), 0); q.setFromEuler(e);
+        m.compose(V(x + (r() - 0.5) * 0.08, y + 0.015, z + dz + (r() - 0.5) * 0.05), q, V(s, crate ? s : s * (0.85 + r() * 0.3), s));
+        if (crate) { if (ci < crates.count) crates.setMatrixAt(ci++, m); } else if (bi < boxes.count) boxes.setMatrixAt(bi++, m);
+      }));
     }
-    boxes.count = labels.count = bi; g.add(boxes, labels);
-    const strip = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.8, 1.9, 2.0) });
-    const strips = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 0.03, 2.4), strip, Math.floor(len / 6));
-    for (let k = 0; k < strips.count; k++) { m.compose(V(0, 3.4, z0 - 2 - k * 6), q, V(1, 1, 1)); strips.setMatrixAt(k, m); }
-    g.add(strips);
+    boxes.count = bi; crates.count = ci; g.add(racks, boxes, crates);
+
+    // fluorescent fixtures hung from the rock
+    const lamp = A.models.mounted_fluorescent_lights; const lampN = Math.floor(len / 6);
+    const tube = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.0, 2.1) });
+    lamp.forEach((part) => {
+      const geo = part.geometry.clone(); geo.scale(2.7, 2.7, 2.7); geo.rotateY(Math.PI / 2);
+      const glass = /glass/i.test(part.material.name);
+      const im = new THREE.InstancedMesh(geo, glass ? tube : fade(part.material), lampN);
+      for (let k = 0; k < lampN; k++) { m.compose(V(0, 3.9, z0 - 2 - k * 6), q.identity(), V(1, 1, 1)); im.setMatrixAt(k, m); }
+      g.add(im);
+    });
+    const wires = new THREE.InstancedMesh(new THREE.BoxGeometry(0.006, 1.9, 0.006), fade(new THREE.MeshStandardMaterial({ color: '#8a939c', roughness: 0.6 })), lampN * 2);
+    for (let k = 0; k < lampN; k++) [-0.9, 0.9].forEach((dz, j) => { m.compose(V(0, 4.85, z0 - 2 - k * 6 + dz), q.identity(), V(1, 1, 1)); wires.setMatrixAt(k * 2 + j, m); });
+    g.add(wires);
   }
 
   _motes() {
@@ -402,7 +408,7 @@ export class World {
   keyframes() {
     const tall = this.aspect < 0.85;
     const k = [
-      { room: 'out', pos: tall ? V(4.6, 3.2, 19) : V(8.5, 3.4, 15.5), tgt: tall ? V(0.2, 1.6, 0) : V(-3.3, 3.0, 0), fov: tall ? 46 : 36 },
+      { room: 'out', pos: tall ? V(4.6, 3.2, 21) : V(8.5, 3.4, 15.5), tgt: tall ? V(0.2, -1.5, 0) : V(-3.3, 3.0, 0), fov: tall ? 46 : 36 },
       { room: 'out', pos: tall ? V(2.2, 2.6, 15) : V(2.6, 2.3, 9.2), tgt: tall ? V(0.1, 0.2, 0) : V(-1.9, 2.5, 0), fov: tall ? 44 : 34,
         exit: { pos: V(0, 2.2, 0.9), tgt: V(0, 2.2, -4) } },
       ...this.crystals.map((c) => {
@@ -426,6 +432,7 @@ export class World {
     const pr = this.renderer.getPixelRatio();
     this.bloom.resolution.set(w * pr * 0.5, h * pr * 0.5);
     this.fx.uniforms.uRes.value.set(w * pr, h * pr);
+    this.iceRes.set(w * pr, h * pr); this.backRT.setSize(Math.ceil(w * pr / 2), Math.ceil(h * pr / 2));
     this.camera.aspect = this.aspect; this.camera.updateProjectionMatrix();
     this.K = this.keyframes();
   }
@@ -465,7 +472,7 @@ export class World {
     K.forEach((k, idx) => { if (!k.sample) return; const w = 1 - clamp(Math.abs(f - idx) * 2.6, 0, 1); if (w > bw) { bw = w; best = idx - 2; } });
     this.active = best; this.activeWeight = bw;
 
-    const hf = smooth(-492, -508, pos.z); this.hallFade.forEach((o) => { o.material.opacity = hf; o.visible = hf > 0.01; });
+    const hf = smooth(-486, -506, pos.z); this.hallFade.forEach((mt) => { mt.opacity = hf; }); this.halls.visible = hf > 0.01;
     this.crystals.forEach((c, n) => { c.rotation.y += dt * c.userData.spin * (this.reduced ? 0.3 : 1); c.rotation.x = Math.sin(time * 0.3 + n) * 0.08; c.position.y = Math.sin(time * 0.5 + n * 2) * 0.06; });
 
     // motes drift down and wrap around the camera
@@ -481,6 +488,12 @@ export class World {
     const u = this.fx.uniforms; u.uChroma.value = this.chroma; u.uWhite.value = white; u.uTime.value = time; u.uBlur.value = this.reduced ? 0 : white * 0.08 + this.chroma * 1.5;
     this.white = white;
 
+    if (room === 'in' && pos.z > -500) { // the far side of the ice, for the chunks' shader
+      const lp = V(0, 0, 0);
+      this.backPairs.forEach(([src, o]) => { src.updateWorldMatrix(true, false); o.matrix.copy(src.matrixWorld); o.matrixWorldNeedsUpdate = true; });
+      this.iceMats.forEach(([shell, mat]) => { lp.copy(pos); shell.worldToLocal(lp); mat.uniforms.uCam.value.copy(lp); });
+      const r = this.renderer; r.setRenderTarget(this.backRT); r.setClearColor(0x000000, 0); r.clear(); r.render(this.backScene, this.camera); r.setRenderTarget(null);
+    }
     this.composer.render(dt);
   }
 

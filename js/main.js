@@ -2,6 +2,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { World } from './world.js';
+import { loadAssets } from './assets.js';
 
 gsap.registerPlugin(ScrollTrigger);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -34,15 +35,16 @@ const counter = gsap.to(shown, { v: 70, duration: reduced ? 0.01 : 1.1, ease: 'p
 
 // ---------------------------------------------------------------- world
 let world = null;
-try {
-  world = new World($('#world'), { phone, reduced });
-  window.__rime = world;
-} catch (err) {
-  console.warn('WebGL unavailable, showing the page without the scene.', err);
-  document.documentElement.classList.add('no-webgl');
-}
 
 async function ready() {
+  try {
+    const assets = await loadAssets();
+    world = new World($('#world'), { phone, reduced, assets });
+    window.__rime = world;
+  } catch (err) {
+    console.warn('The 3D scene could not start, showing the page without it.', err);
+    document.documentElement.classList.add('no-webgl');
+  }
   try { await document.fonts.ready; } catch (e) { /* fonts are optional */ }
   measure();
   if (world) world.update(0, 0.016, 0, 0); // compile shaders before the curtain lifts
@@ -55,7 +57,7 @@ async function ready() {
     } });
 }
 ready();
-setTimeout(() => loader.classList.add('is-done'), 8000); // never hold the page hostage
+setTimeout(() => loader.classList.add('is-done'), 20000); // never hold the page hostage
 
 // ---------------------------------------------------------------- frame loop
 let lastY = scrollY, lastT = performance.now(), visible = true;

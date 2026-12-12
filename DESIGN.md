@@ -47,3 +47,10 @@ The "Sound: Off" toggle plays real WebAudio: filtered brown-noise wind with a sl
 
 - **Real:** the seed figures. Genebank storage at −18 °C at about 5 % moisture, and the published viability estimates: wheat about 1,700 years, barley about 2,000 and sorghum about 20,000.
 - **Invented:** the archive, its halls, 90 m depth, 2 million capacity, sample IDs and contacts (`.example`). The footer says so.
+
+## 3D assets
+
+- Rocks, shelving, boxes, crates and light fixtures are scanned models from Poly Haven (CC0), simplified and stored in `assets/m`. Snow, concrete and rock textures in `assets/tex` are from the same source.
+- `js/assets.js` loads them. `js/ice.js` is the ice shader: it marches through the chunk's thickness for cracks, cloud and blue depth.
+- The seeds are built in code (`js/models.js`); no free scan of a grain exists.
+- Phone: the hero keeps the portal in the top half and all words under it; the fixed top and bottom bars sit on a strip of ground colour so scrolling text never runs through them.

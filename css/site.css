@@ -125,8 +125,8 @@ h3 { font-size: 14px; font-weight: 500; }
 /* the racks run behind the halls text: a soft frost scrim keeps it readable */
 .sec--halls .panel { position: relative; isolation: isolate; align-self: start; }
 .sec--halls .panel::before {
-  content: ""; position: absolute; inset: -70px -120px -70px calc(-1 * var(--edge)); z-index: -1; pointer-events: none;
-  background: radial-gradient(farthest-side at 32% 50%, rgb(220 226 232 / 0.9) 40%, rgb(220 226 232 / 0) 100%);
+  content: ""; position: absolute; inset: -90px -160px -90px calc(-1 * var(--edge)); z-index: -1; pointer-events: none;
+  background: radial-gradient(farthest-side at 34% 50%, rgb(220 226 232 / 0.94) 55%, rgb(220 226 232 / 0) 100%);
 }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--edge); align-self: end; border-top: 1px solid var(--line); padding-top: 18px; margin-right: clamp(0px, 9vw, 150px); }
 .stats dt { font-size: 12px; color: var(--ink-2); }
@@ -157,9 +157,19 @@ h3 { font-size: 14px; font-weight: 500; }
   .bar { top: 18px; }
   .telemetry { gap: 14px; }
   .sec { padding-top: 76px; padding-bottom: 76px; }
-  .sec--hero { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; }
-  .hero__manifesto { grid-column: 1; max-width: 34ch; }
+  /* phone hero: the portal has the top half to itself, all the words sit under it */
+  .sec--hero { display: flex; flex-direction: column; justify-content: flex-end; }
+  .hero__title { display: contents; }
+  .hero__title h1 { order: 1; }
+  .hero__manifesto { order: 2; max-width: 36ch; margin-top: 14px; }
+  .hero__manifesto .label, .hero__fact { display: none; }
   .hero__manifesto p:not(.label) { font-size: 13px; }
+  .scroll-cue { order: 3; margin-top: 18px; }
+  .hud__lines path:nth-child(3) { display: none; }
+  /* the fixed bars get a strip of ground behind them, so text scrolling past never runs through them */
+  body::before, body::after { content: ""; position: fixed; z-index: 9; left: 0; right: 0; pointer-events: none; }
+  body::before { top: 0; height: 64px; background: linear-gradient(to bottom, rgb(var(--scrim) / 0.92) 45%, rgb(var(--scrim) / 0)); }
+  body::after { bottom: 0; height: 72px; background: linear-gradient(to top, rgb(var(--scrim) / 0.95) 60%, rgb(var(--scrim) / 0)); }
   .sec--keeping, .sec--sample, .sec--halls { align-content: end; }
   .panel { padding-top: 18px; }
   .sec:not(.sec--hero) .panel { position: relative; }
@@ -180,6 +190,17 @@ h3 { font-size: 14px; font-weight: 500; }
   .panel--deposit { align-self: end; padding-bottom: 28px; }
   .sec--deposit .panel::before { bottom: -220px; }
   .hud__tag--c { display: none; }
+}
+
+/* short phones (small screens, or a tall browser toolbar): tighten so each section still fits */
+@media (max-width: 760px) and (max-height: 620px) {
+  .sec { padding-top: 64px; padding-bottom: 68px; }
+  .sec:not(.sec--hero) .label { display: none; }
+  .steps { margin-top: 12px; }
+  .steps li { padding: 8px 0; }
+  .steps p, .sec--sample p:not(.label):not(.latin), .sec--halls .panel p { font-size: 12.5px; }
+  .spec { margin-top: 12px; }
+  .panel--deposit { padding-bottom: 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
