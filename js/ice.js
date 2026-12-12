@@ -53,8 +53,12 @@ export function iceMaterial({ normalMap, frostMap, back, res, seed = 0, steps = 
         float clear = smoothstep(0.45, 1.15, length(p * vec3(1.0, 0.6, 1.0))); // the middle stays clear round the seed
         return (sheets * 9.0 + cloud * 1.1) * clear + 0.02;
       }
-      vec3 sky(vec3 d){ float t = d.y * 0.5 + 0.5; vec3 c = mix(vec3(0.42, 0.5, 0.6), vec3(0.96), smoothstep(0.15, 0.95, t));
-        c += vec3(0.5) * smoothstep(0.9, 0.99, dot(d, normalize(vec3(-0.45, 0.8, 0.4)))); // a soft box overhead
+      // the room the ice mirrors: dark, with soft boxes
+      vec3 sky(vec3 d){
+        vec3 c = vec3(0.012, 0.02, 0.035) + vec3(0.02, 0.05, 0.1) * smoothstep(-0.2, 1.0, d.y);
+        c += vec3(2.6, 2.8, 3.1) * smoothstep(0.86, 0.97, dot(d, normalize(vec3(-0.2, 0.9, 0.35))));  // overhead
+        c += vec3(1.3, 1.7, 2.2) * smoothstep(0.9, 0.985, dot(d, normalize(vec3(-0.85, 0.15, 0.5)))) * smoothstep(0.75, 0.2, abs(d.y)); // strip, left
+        c += vec3(0.7, 1.2, 2.0) * smoothstep(0.84, 0.97, dot(d, normalize(vec3(0.75, 0.1, -0.65)))); // rim, behind right
         return c; }
       void main(){
         vec3 V = normalize(cameraPosition - vWorld);
@@ -72,12 +76,13 @@ export function iceMaterial({ normalMap, frostMap, back, res, seed = 0, steps = 
         for (int i = 0; i < STEPS; i++) {
           vec3 p = vObj + rd * (float(i) + jit) * stepL;
           float d = density(p); float a = 1.0 - exp(-d * stepL * 2.4 * seedK);
-          float lit = 0.72 + 0.4 * n3(p * 7.0 + 11.0) + 0.25 * p.y * 0.3;
-          acc += T * a * vec3(0.7, 0.8, 0.92) * lit; T *= 1.0 - a;
+          float lit = 0.5 + 0.5 * n3(p * 7.0 + 11.0) + 0.12 * p.y;
+          acc += T * a * vec3(0.34, 0.56, 0.86) * lit; T *= 1.0 - a;
         }
         // deep ice is blue: what is behind it is tinted by how much ice the eye looks through
         float deep = 1.0 - exp(-thick * 0.85);
-        vec3 blue = mix(vec3(0.3, 0.52, 0.78), vec3(0.03, 0.13, 0.34), deep);
+        vec3 blue = mix(vec3(0.1, 0.3, 0.55), vec3(0.012, 0.05, 0.14), deep);
+        blue += vec3(0.35, 0.62, 1.0) * exp(-thick * 1.5) * 0.55; // thin edges let the light behind through
         float veil = deep * 0.88 * seedK;
         acc += T * veil * blue; T *= 1.0 - veil;
         // the far wall catches the light from inside
@@ -86,12 +91,12 @@ export function iceMaterial({ normalMap, frostMap, back, res, seed = 0, steps = 
         // the near surface: rime in patches, and the room mirrored in the wet parts
         float frost = texture2D(tFrost, vUv * 1.5).g; float rime = smoothstep(0.16, 0.5, frost);
         float dif = 0.55 + 0.45 * max(dot(N, L), 0.0);
-        float rimeA = rime * 0.3; acc = acc * (1.0 - rimeA) + vec3(0.92, 0.95, 0.98) * dif * rimeA; T *= 1.0 - rimeA;
+        float rimeA = rime * 0.26; acc = acc * (1.0 - rimeA) + vec3(0.5, 0.62, 0.78) * dif * rimeA; T *= 1.0 - rimeA;
         float F = 0.03 + 0.97 * pow(1.0 - ndv, 5.0);
         vec3 R = reflect(-V, N);
         vec3 refl = sky(R) * F * (1.0 - rime * 0.6);
         refl += vec3(2.4) * pow(max(dot(R, L), 0.0), 180.0) * (1.0 - rime);
-        refl += vec3(0.9, 0.95, 1.0) * pow(1.0 - ndv, 3.0) * 0.06;
+        refl += vec3(0.4, 0.7, 1.0) * pow(1.0 - ndv, 2.5) * 0.35;
         float alpha = clamp(1.0 - T + F * 0.85, 0.0, 1.0);
         gl_FragColor = vec4(acc + refl, alpha);
       }`,

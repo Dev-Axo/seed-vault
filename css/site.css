@@ -1,19 +1,19 @@
-/* Rime: cold mist, dark ink, one signal orange */
+/* Rime: polar dusk, pale ink, one signal orange */
 :root {
-  --mist: #a3aeba;
-  --frost: #dce2e8;
-  --ink: #0c141c;
-  --ink-2: #26313b;
-  --line: rgba(12, 20, 28, 0.28);
+  --mist: #0a1017;
+  --frost: #0a1017;
+  --ink: #eef3f9;
+  --ink-2: #b4c2d2;
+  --line: rgba(226, 236, 248, 0.24);
   --signal: #ff5b14;
-  --signal-ink: #b23a06;
+  --signal-ink: #ff8a52;
   --display: "Unbounded", system-ui, sans-serif;
   --mono: "Martian Mono", ui-monospace, monospace;
   --edge: clamp(20px, 4.4vw, 64px);
   --top: clamp(72px, 9vh, 104px);
-  --scrim: 171 182 194;
+  --scrim: 9 16 28;
 }
-html[data-room="in"] { --scrim: 220 226 232; }
+html[data-room="in"] { --scrim: 6 10 16; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--mist); color: var(--ink); -webkit-text-size-adjust: 100%; }
@@ -32,6 +32,14 @@ a { color: inherit; }
 
 .skip { position: fixed; left: 12px; top: 12px; z-index: 50; padding: 10px 14px; background: var(--ink); color: var(--frost); transform: translateY(-160%); text-decoration: none; }
 .skip:focus { transform: none; }
+
+/* a shade over the left and the foot of the picture, where the words are */
+main::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    linear-gradient(90deg, rgb(var(--scrim) / 0.78) 0%, rgb(var(--scrim) / 0.42) 34%, rgb(var(--scrim) / 0) 60%),
+    linear-gradient(0deg, rgb(var(--scrim) / 0.6), rgb(var(--scrim) / 0) 36%);
+}
 
 /* the world sits behind everything */
 .world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
@@ -126,7 +134,7 @@ h3 { font-size: 14px; font-weight: 500; }
 .sec--halls .panel { position: relative; isolation: isolate; align-self: start; }
 .sec--halls .panel::before {
   content: ""; position: absolute; inset: -90px -160px -90px calc(-1 * var(--edge)); z-index: -1; pointer-events: none;
-  background: radial-gradient(farthest-side at 34% 50%, rgb(220 226 232 / 0.94) 55%, rgb(220 226 232 / 0) 100%);
+  background: radial-gradient(farthest-side at 34% 50%, rgb(var(--scrim) / 0.8) 45%, rgb(var(--scrim) / 0) 100%);
 }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--edge); align-self: end; border-top: 1px solid var(--line); padding-top: 18px; margin-right: clamp(0px, 9vw, 150px); }
 .stats dt { font-size: 12px; color: var(--ink-2); }
@@ -146,7 +154,7 @@ h3 { font-size: 14px; font-weight: 500; }
 .btn:active { transform: translateY(0) scale(0.98); }
 .btn--primary { background: var(--ink); color: var(--frost); }
 .btn--primary::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
-.btn--primary:hover { background: #22303d; }
+.btn--primary:hover { background: #ffffff; }
 .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); margin-bottom: 40px; }
 
 /* phone: the object on top, the words below on a mist scrim */

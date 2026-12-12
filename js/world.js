@@ -28,19 +28,20 @@ function vnoise(x, y) {
 }
 function fbm(x, y, oct = 5) { let s = 0, a = 0.5, f = 1; for (let i = 0; i < oct; i++) { s += a * vnoise(x * f, y * f); f *= 2.03; a *= 0.5; } return s; }
 
-export const MIST = new THREE.Color('#a3aeba');
-export const FROST = new THREE.Color('#dce2e8');
+export const MIST = new THREE.Color('#5b7193');
+export const FROST = new THREE.Color('#0a1017');
+const SUN_DIR = new THREE.Vector3(-0.9, 0.27, 0.35).normalize(); // low, from the left of the camera
 
 // ---------------------------------------------------------------- the mountain
 function heightAt(x, z) {
   let h = (fbm(x * 0.06 + 10, z * 0.06 - 4) - 0.5) * 2.4;
   const back = Math.max(0, -z - 1.2);
-  h += back * 0.62 + Math.pow(back, 1.4) * 0.05;
-  h += fbm(x * 0.035, z * 0.035, 6) * back * 0.4;
+  h += 7.5 * (1 - Math.exp(-back / 5)) + back * 0.07;
+  h += fbm(x * 0.035, z * 0.035, 6) * Math.min(back, 14) * 0.3;
   const far = Math.max(0, -z - 22);
-  h += fbm(x * 0.018 + 3, z * 0.02) * far * 1.1;
+  h += fbm(x * 0.018 + 3, z * 0.02) * far * 0.3;
   const side = Math.max(0, Math.abs(x) - 5.5);
-  h += side * (0.18 + fbm(x * 0.05, z * 0.05) * 0.35) * smooth(-30, 4, -z + 6);
+  h += side * (0.08 + fbm(x * 0.05, z * 0.05) * 0.2) * smooth(-30, 4, -z + 6);
   const pad = Math.exp(-((x * x) / 16 + ((z - 3.5) * (z - 3.5)) / 26));
   h = h * (1 - pad * 0.8) - pad * 0.1;
   // wind-cut drifts everywhere, softer on the pad
@@ -154,31 +155,29 @@ export class World {
   }
 
   _environment() {
-    const env = new THREE.Scene();
-    const geo = new THREE.SphereGeometry(10, 32, 16); const col = [];
-    const c1 = new THREE.Color('#ffffff'), c2 = new THREE.Color('#8e9aa8'), tmp = new THREE.Color();
-    const p = geo.attributes.position;
-    for (let i = 0; i < p.count; i++) { const y = p.getY(i) / 10; tmp.copy(c2).lerp(c1, clamp(y * 0.5 + 0.55, 0, 1)); col.push(tmp.r, tmp.g, tmp.b); }
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    env.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
-    const panel = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.6, 1.7) });
-    [[0, 8, 0, Math.PI / 2, 0], [7, 3, 4, 0, -Math.PI / 3], [-7, 2, -3, 0, Math.PI / 2.4]].forEach(([x, y, z, rx, ry]) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(6, 3), panel); m.position.set(x, y, z); m.rotation.set(rx, ry, 0); m.lookAt(0, 0, 0); env.add(m);
-    });
     const pm = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pm.fromScene(env, 0.03).texture; this.scene.environmentIntensity = 0.55; pm.dispose();
+    this.envOut = pm.fromEquirectangular(this.A.tex.skyEnv).texture;
+    const env = new THREE.Scene();
+    env.add(new THREE.Mesh(new THREE.SphereGeometry(10, 16, 8), new THREE.MeshBasicMaterial({ color: '#05080c', side: THREE.BackSide })));
+    const box = (w, h, x, y, z, c) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); env.add(m); };
+    box(7, 3, 0, 8, 1, new THREE.Color(5, 5.4, 6));        // overhead
+    box(2, 9, -8, 1, 3, new THREE.Color(3, 3.6, 4.4));     // a tall strip, camera left
+    box(2, 9, 8, 0, -4, new THREE.Color(1.6, 2.2, 3.2));   // rim, behind right
+    box(5, 1.2, 2, -7, 5, new THREE.Color(0.5, 0.7, 1.0)); // a low kick
+    this.envIn = pm.fromScene(env, 0.02).texture; pm.dispose();
+    this.scene.environment = this.envOut; this.scene.environmentIntensity = 0.5;
   }
 
   _lights() {
-    this.hemi = new THREE.HemisphereLight('#e9eff5', '#55606d', 0.38); this.scene.add(this.hemi);
-    const sun = this.sun = new THREE.DirectionalLight('#fff8f0', 1.15);
-    sun.position.set(9, 8, 12); sun.castShadow = true;
+    this.hemi = new THREE.HemisphereLight('#8fb0e0', '#27313f', 0.9); this.scene.add(this.hemi);
+    const sun = this.sun = new THREE.DirectionalLight('#ffc694', 3.1);
+    sun.position.copy(SUN_DIR).multiplyScalar(60); sun.castShadow = true;
     sun.shadow.mapSize.set(this.phone ? 1024 : 2048, this.phone ? 1024 : 2048);
-    Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -8, near: 1, far: 50 });
-    sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 4;
+    Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 22, bottom: -14, near: 1, far: 140 });
+    sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.05; sun.shadow.radius = 5;
     this.outside.add(sun);
-    const back = new THREE.DirectionalLight('#dfeaf5', 0.95); back.position.set(2, 4, -12); this.inside.add(back);
-    const key = new THREE.DirectionalLight('#ffffff', 0.85); key.position.set(-4, 6, 6); this.inside.add(key);
+    const back = new THREE.DirectionalLight('#9cc4ff', 2.2); back.position.set(3, 3, -12); this.inside.add(back);
+    const key = new THREE.DirectionalLight('#ffffff', 1.1); key.position.set(-5, 7, 6); this.inside.add(key);
   }
 
   _terrain() {
@@ -187,7 +186,7 @@ export class World {
     const p = geo.attributes.position;
     for (let i = 0; i < p.count; i++) p.setY(i, heightAt(p.getX(i), p.getZ(i)));
     geo.computeVertexNormals();
-    const n = geo.attributes.normal, col = []; const snow = new THREE.Color('#e6ebf0'), rock = new THREE.Color('#58636f'), tmp = new THREE.Color();
+    const n = geo.attributes.normal, col = []; const snow = new THREE.Color('#dfe6ee'), rock = new THREE.Color('#414b57'), tmp = new THREE.Color();
     for (let i = 0; i < p.count; i++) {
       const steep = 1 - n.getY(i); const k = smooth(0.32, 0.62, steep + (vnoise(p.getX(i) * 0.4, p.getZ(i) * 0.4) - 0.5) * 0.2);
       tmp.copy(snow).lerp(rock, k * 0.85); col.push(tmp.r, tmp.g, tmp.b);
@@ -207,7 +206,7 @@ export class World {
     const add = (geo, mat, x, y, z, shadow = true) => { const o = new THREE.Mesh(geo, mat); o.position.set(x, y, z); o.castShadow = o.receiveShadow = shadow; g.add(o); return o; };
 
     // the portal: a concrete wedge driven into the slope, like the real vault on Svalbard
-    const conc = new THREE.MeshStandardMaterial({ map: A.tex.concD, normalMap: A.tex.concN, normalScale: new THREE.Vector2(1.3, 1.3), color: '#ffffff', roughness: 0.86 });
+    const conc = new THREE.MeshStandardMaterial({ map: A.tex.concD, normalMap: A.tex.concN, normalScale: new THREE.Vector2(1.3, 1.3), color: '#8d97a3', roughness: 0.86 });
     snowify(conc, 0.35);
     const W = 2.9, H = 6.3, front = 0.9;
     add(box(W, H, 10), conc, 0, H / 2 - 0.3, front - 5);
@@ -223,11 +222,11 @@ export class World {
       add(box(0.74, 2.8, 0.07), steel, sx * 0.49, 1.25, front + 0.07);
       for (let k = 0; k < 3; k++) add(box(0.66, 0.05, 0.03), steel, sx * 0.49, 0.35 + k * 0.9, front + 0.115, false); // ribs
     });
-    const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.2, 2.6), fog: false });
-    add(new THREE.PlaneGeometry(0.2, 2.8), coreMat, 0, 1.25, front + 0.06, false);
+    const coreMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.4, 2.3, 1.25), fog: false });
+    add(new THREE.PlaneGeometry(0.11, 2.8), coreMat, 0, 1.25, front + 0.06, false);
 
     // the lit panel above the door, cut by steel bars
-    const panelMat = new THREE.MeshBasicMaterial({ map: facetTexture(), color: new THREE.Color(1.45, 1.6, 1.8), fog: false });
+    const panelMat = new THREE.MeshBasicMaterial({ map: facetTexture(), color: new THREE.Color(1.3, 2.2, 2.7), fog: false });
     add(new THREE.PlaneGeometry(1.5, 2.3), panelMat, 0, 4.45, front + 0.012, false);
     for (let k = 0; k < 6; k++) add(box(1.56, 0.05, 0.06), steel, 0, 3.4 + k * 0.42, front + 0.03, false);
     [-0.25, 0.25].forEach((x) => add(box(0.05, 2.36, 0.06), steel, x, 4.45, front + 0.03, false));
@@ -242,10 +241,10 @@ export class World {
         const dm = add(driftGeometry(sd), snowMat, x, heightAt(x, z) - g.position.y - 0.12, z); dm.scale.set(sx, sy, sz); dm.rotation.y = ry;
       });
 
-    const glow = new THREE.PointLight('#cfe7ff', 2.6, 14, 2); glow.position.set(0, 2.0, 2.6); g.add(glow);
-    const pool = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#dff0ff', transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const glow = new THREE.PointLight('#ffb070', 22, 16, 2); glow.position.set(0, 2.0, 2.6); g.add(glow);
+    const pool = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 7), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#ffb478', transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
     pool.rotation.x = -Math.PI / 2; pool.position.set(0, heightAt(0, 3.5) - g.position.y + 0.04, 3.6); g.add(pool);
-    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 4.2), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#ffffff', transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const shaft = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 4.2), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#ffc08a', transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }));
     shaft.position.set(0, 1.6, front + 0.3); g.add(shaft);
 
     // scanned rock, half buried: big outcrops by the portal, loose boulders on the pad
@@ -293,10 +292,12 @@ export class World {
 
       g.userData = { kind, spin: (i % 2 ? -1 : 1) * 0.12, anchors: [V(0.1, 1.5, 0.2), V(0.75, -0.5, 0.25), V(-0.55, -1.25, 0.25)] };
       this.inside.add(g); this.crystals.push(g);
+      const halo = new THREE.Mesh(new THREE.PlaneGeometry(15, 15), new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#1d4f86', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+      halo.position.copy(g.position); halo.position.z -= 5; halo.renderOrder = -1; this.inside.add(halo);
     });
     // far chunks in the fog, out of focus
     const shardGeo = fitGeometry(A.models.moon_rock_03[0].geometry, { height: 3, upright: true });
-    const shardMat = new THREE.MeshStandardMaterial({ color: '#eef2f6', roughness: 0.25, transparent: true, opacity: 0.22, depthWrite: false });
+    const shardMat = new THREE.MeshStandardMaterial({ color: '#5f86b5', roughness: 0.12, metalness: 0.3, transparent: true, opacity: 0.5, depthWrite: false });
     const r = rng(5);
     for (let k = 0; k < 16; k++) {
       const sh = new THREE.Mesh(shardGeo, shardMat);
@@ -313,11 +314,11 @@ export class World {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
 
     const floorGeo = new THREE.PlaneGeometry(14, len + 20); scaleUV(floorGeo, 5, (len + 20) / 2.8);
-    const floor = new THREE.Mesh(floorGeo, fade(new THREE.MeshStandardMaterial({ map: A.tex.concD, normalMap: A.tex.concN, color: '#ffffff', emissive: '#8f9aa5', emissiveIntensity: 0.35, roughness: 0.72, metalness: 0.05 })));
+    const floor = new THREE.Mesh(floorGeo, fade(new THREE.MeshStandardMaterial({ map: A.tex.concD, normalMap: A.tex.concN, normalScale: new THREE.Vector2(0.4, 0.4), color: '#7d8894', emissive: '#16222e', emissiveIntensity: 1, roughness: 0.62, metalness: 0 })));
     floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, z0 - len / 2); g.add(floor);
     // the vault itself: an arch cut through frozen rock
     const tunGeo = tunnelGeometry(len + 30); scaleUV(tunGeo, 5, (len + 30) / 3);
-    const tunnel = new THREE.Mesh(tunGeo, fade(new THREE.MeshStandardMaterial({ map: A.tex.rockD, normalMap: A.tex.rockN, normalScale: new THREE.Vector2(1.6, 1.6), color: '#ffffff', emissive: '#9aa5b0', emissiveIntensity: 0.5, roughness: 0.95, side: THREE.BackSide })));
+    const tunnel = new THREE.Mesh(tunGeo, fade(new THREE.MeshStandardMaterial({ map: A.tex.rockD, normalMap: A.tex.rockN, normalScale: new THREE.Vector2(1.6, 1.6), color: '#aab4c0', emissive: '#111b26', emissiveIntensity: 1, roughness: 0.9, side: THREE.BackSide })));
     tunnel.position.set(0, 0.9, z0 - len / 2 - 6); g.add(tunnel);
 
     // steel shelving, scanned: the long side runs down the aisle
@@ -331,7 +332,7 @@ export class World {
     const crateGeo = fitGeometry(cratePart.geometry, { height: 0.3 }); crateGeo.translate(0, 0.15, 0);
     const boxes = new THREE.InstancedMesh(boxGeo, fade(boxPart.material), n * 2 * 10);
     const crates = new THREE.InstancedMesh(crateGeo, fade(cratePart.material), n * 2 * 3);
-    boxPart.material.color.set('#d9d4cc'); // paler, colder cardboard
+    boxPart.material.color.set('#4a5560'); cratePart.material.color.set('#8894a0'); // sealed grey boxes, not shop cardboard
     const r = rng(21); let ri = 0, bi = 0, ci = 0;
     for (const side of [-1, 1]) for (let k = 0; k < n; k++) {
       const x = side * 2.15, z = z0 - 0.9 - k * pitch;
@@ -348,7 +349,7 @@ export class World {
 
     // fluorescent fixtures hung from the rock
     const lamp = A.models.mounted_fluorescent_lights; const lampN = Math.floor(len / 6);
-    const tube = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 2.0, 2.1) });
+    const tube = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 3.0, 3.6) });
     lamp.forEach((part) => {
       const geo = part.geometry.clone(); geo.scale(2.7, 2.7, 2.7); geo.rotateY(Math.PI / 2);
       const glass = /glass/i.test(part.material.name);
@@ -359,6 +360,12 @@ export class World {
     const wires = new THREE.InstancedMesh(new THREE.BoxGeometry(0.006, 1.9, 0.006), fade(new THREE.MeshStandardMaterial({ color: '#8a939c', roughness: 0.6 })), lampN * 2);
     for (let k = 0; k < lampN; k++) [-0.9, 0.9].forEach((dz, j) => { m.compose(V(0, 4.85, z0 - 2 - k * 6 + dz), q.identity(), V(1, 1, 1)); wires.setMatrixAt(k * 2 + j, m); });
     g.add(wires);
+    // light on the floor under every tube, and real lamps for the nearest few
+    const poolMat = fade(new THREE.MeshBasicMaterial({ map: radialTexture(), color: '#5fa0d0', opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(7, 6.5).rotateX(-Math.PI / 2), poolMat, lampN);
+    for (let k = 0; k < lampN; k++) { m.compose(V(0, 0.02, z0 - 2 - k * 6), q.identity(), V(1, 1, 1)); pools.setMatrixAt(k, m); }
+    g.add(pools);
+    for (let k = 0; k < (this.phone ? 3 : 5); k++) { const l = new THREE.PointLight('#bfe2ff', 8, 11, 1.8); l.position.set(0, 3.6, z0 - 2 - k * 6); g.add(l); }
   }
 
   _motes() {
@@ -370,8 +377,17 @@ export class World {
   }
 
   _sky() {
-    this.sky = new THREE.Mesh(new THREE.SphereGeometry(260, 32, 16), new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.BackSide, depthWrite: false }));
-    this.sky.frustumCulled = false; this.sky.renderOrder = -1; this.scene.add(this.sky);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { tMap: { value: this.A.tex.sky }, uFog: { value: MIST.clone() }, uTint: { value: new THREE.Color(0.8, 0.86, 1.0) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D tMap; uniform vec3 uFog; uniform vec3 uTint; varying vec2 vUv;
+        void main(){ vec3 c = texture2D(tMap, vUv).rgb * uTint; c = mix(uFog, c, smoothstep(0.115, 0.3, vUv.y)); gl_FragColor = vec4(c, 1.0); }`,
+      side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
+    });
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(300, 48, 16, 0, Math.PI * 2, 0, Math.PI * 0.56), mat);
+    // turn the panorama until its sun sits where the light comes from
+    this.sky.rotation.y = Math.atan2(-0.588, 0.809) - Math.atan2(SUN_DIR.z, SUN_DIR.x);
+    this.sky.frustumCulled = false; this.sky.renderOrder = -2; this.scene.add(this.sky);
   }
 
   _post() {
@@ -395,9 +411,10 @@ export class World {
             acc.r += texture2D(tDiffuse, u2 + off).r; acc.g += texture2D(tDiffuse, u2).g; acc.b += texture2D(tDiffuse, u2 - off).b;
           }
           vec3 col = acc / 6.0;
-          col = mix(col, vec3(0.935, 0.95, 0.965), uWhite);
+          col = mix(col, vec3(1.0, 0.93, 0.84), uWhite);
+          vec3 lo = clamp(col, 0.0, 1.0); col += (lo * lo * (3.0 - 2.0 * lo) - lo) * 0.4; // a little more contrast, highlights left alone
           col += (rnd(vUv * uRes + fract(uTime) * 61.0) - 0.5) * uGrain;
-          col *= 1.0 - smoothstep(0.5, 1.05, r) * 0.16;
+          col *= 1.0 - smoothstep(0.35, 1.0, r) * 0.42;
           gl_FragColor = vec4(col, 1.0);
         }`,
     });
@@ -408,7 +425,7 @@ export class World {
   keyframes() {
     const tall = this.aspect < 0.85;
     const k = [
-      { room: 'out', pos: tall ? V(4.6, 3.2, 21) : V(8.5, 3.4, 15.5), tgt: tall ? V(0.2, -1.5, 0) : V(-3.3, 3.0, 0), fov: tall ? 46 : 36 },
+      { room: 'out', pos: tall ? V(4.6, 3.2, 21) : V(8.5, 3.4, 15.5), tgt: tall ? V(0.2, -1.5, 0) : V(-4.8, 3.0, 0), fov: tall ? 46 : 36 },
       { room: 'out', pos: tall ? V(2.2, 2.6, 15) : V(2.6, 2.3, 9.2), tgt: tall ? V(0.1, 0.2, 0) : V(-1.9, 2.5, 0), fov: tall ? 44 : 34,
         exit: { pos: V(0, 2.2, 0.9), tgt: V(0, 2.2, -4) } },
       ...this.crystals.map((c) => {
@@ -442,7 +459,7 @@ export class World {
   // f: 0 at the first section, 1 at the second, and so on
   update(f, dt, speed, time) {
     const K = this.K; const last = K.length - 1;
-    f = clamp(f, 0, last);
+    f = f >= 0 ? clamp(f, 0, last) : 0;
     const i = Math.min(Math.floor(f), last - 1); const t = f - i;
     const A = K[i], B = K[i + 1];
     const pos = V(0, 0, 0), tgt = V(0, 0, 0); let fov, room, white = 0;
@@ -479,7 +496,7 @@ export class World {
     const mp = this.motes.geometry.attributes.position; const fall = dt * (room === 'out' ? 0.55 : 0.08);
     for (let k = 0; k < mp.count; k++) {
       let y = mp.getY(k) - fall; if (y < -8) y += 16; mp.setY(k, y);
-      mp.setX(k, mp.getX(k) + Math.sin(time * 0.4 + k) * dt * 0.06);
+      let x = mp.getX(k) + (room === 'out' ? dt * (2.6 + (k % 7) * 0.35) : Math.sin(time * 0.4 + k) * dt * 0.06); if (x > 15) x -= 30; mp.setX(k, x);
     }
     mp.needsUpdate = true; this.motes.position.set(Math.round(pos.x / 30) * 30, pos.y, Math.round(pos.z / 30) * 30);
 
@@ -500,10 +517,11 @@ export class World {
   _setRoom(room) {
     this.room = room; this._roomSet = true;
     const out = room === 'out';
-    this.outside.visible = out; this.inside.visible = !out;
+    this.outside.visible = out; this.inside.visible = !out; this.sky.visible = out;
     const c = out ? MIST : FROST;
-    this.scene.background.copy(c); this.scene.fog.color.copy(c); this.scene.fog.density = out ? 0.0145 : 0.034;
-    this.scene.environmentIntensity = out ? 0.45 : 0.85; this.hemi.intensity = out ? 0.38 : 0.7;
+    this.scene.background.copy(c); this.scene.fog.color.copy(c); this.scene.fog.density = out ? 0.011 : 0.03;
+    this.scene.environment = out ? this.envOut : this.envIn;
+    this.scene.environmentIntensity = out ? 0.5 : 1.0; this.hemi.intensity = out ? 0.9 : 0.12;
     document.documentElement.dataset.room = room;
   }
 

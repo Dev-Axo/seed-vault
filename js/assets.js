@@ -23,5 +23,9 @@ export async function loadAssets(onProgress) {
       t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; if (k.endsWith('D')) t.colorSpace = THREE.SRGBColorSpace; tex[k] = t; tick();
     })),
   ]);
+  // the dusk sky: a photographed panorama, upper part only
+  await Promise.all([['sky', 'sky'], ['skyEnv', 'sky_env']].map(([k, f]) => tl.loadAsync(`assets/tex/${f}.webp`).then((t) => {
+    t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; if (k === 'skyEnv') t.mapping = THREE.EquirectangularReflectionMapping; tex[k] = t;
+  })));
   return { models, tex };
 }

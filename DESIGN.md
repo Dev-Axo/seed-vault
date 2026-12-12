@@ -54,3 +54,7 @@ The "Sound: Off" toggle plays real WebAudio: filtered brown-noise wind with a sl
 - `js/assets.js` loads them. `js/ice.js` is the ice shader: it marches through the chunk's thickness for cracks, cloud and blue depth.
 - The seeds are built in code (`js/models.js`); no free scan of a grain exists.
 - Phone: the hero keeps the portal in the top half and all words under it; the fixed top and bottom bars sit on a strip of ground colour so scrolling text never runs through them.
+
+## Look (current)
+
+Polar blue hour. Outside: a photographed dusk sky (Poly Haven, CC0, `assets/tex/sky.webp`), a low warm sun from camera left, blue shadows, warm light from the door, a cold lit panel above it. Inside: near-black rooms; the ice and the hall tubes carry the picture. Type is pale on a dark shade that sits over the left and the foot of the frame.
