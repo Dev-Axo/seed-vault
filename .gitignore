@@ -1,0 +1,4 @@
+node_modules
+.taste-skill/
+.claude/
+.DS_Store

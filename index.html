@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en" data-type="service">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rime: a seed vault in the permafrost</title>
+<meta name="description" content="Rime keeps duplicate seed of the world's food crops dry, sealed and frozen at −18 °C inside a mountain, so a lost harvest can be grown again. A design study.">
+<meta name="page-type" content="service">
+<meta name="site-kind" content="tech">
+<meta name="theme-color" content="#a3aeba">
+<meta property="og:title" content="Rime: a seed vault in the permafrost">
+<meta property="og:description" content="Duplicate seed of the world's crops, kept at −18 °C inside a mountain.">
+<meta property="og:image" content="https://dev-axo.github.io/seed-vault/share.jpg">
+<meta property="og:url" content="https://dev-axo.github.io/seed-vault/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@75..112.5,300..600&family=Unbounded:wght@300..800&display=swap">
+<link rel="stylesheet" href="css/site.css">
+<link rel="modulepreload" href="vendor/three/three.module.js">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/three.module.js",
+  "three/addons/": "./vendor/three/addons/",
+  "gsap": "./vendor/gsap/index.js",
+  "gsap/ScrollTrigger": "./vendor/gsap/ScrollTrigger.js",
+  "lenis": "./vendor/lenis.mjs"
+} }
+</script>
+</head>
+<body>
+<a class="skip" href="#keeping">Skip to content</a>
+
+<div class="loader" aria-hidden="true">
+  <p class="loader__mark">RIME</p>
+  <p class="loader__count"><span data-count>000</span> / 100</p>
+</div>
+
+<canvas class="world" id="world" aria-hidden="true"></canvas>
+
+<header class="bar">
+  <a class="mark" href="#vault" aria-label="Rime, back to the top">RIME</a>
+  <p class="mark__sub">// Seed archive</p>
+</header>
+
+<nav class="index" aria-label="Sections">
+  <ol>
+    <li><a href="#vault" data-nav="0"><span>01</span> Vault</a></li>
+    <li><a href="#keeping" data-nav="1"><span>02</span> Keeping</a></li>
+    <li><a href="#wheat" data-nav="2"><span>03</span> Wheat</a></li>
+    <li><a href="#barley" data-nav="3"><span>04</span> Barley</a></li>
+    <li><a href="#sorghum" data-nav="4"><span>05</span> Sorghum</a></li>
+    <li><a href="#halls" data-nav="5"><span>06</span> Halls</a></li>
+    <li><a href="#deposit" data-nav="6"><span>07</span> Deposit</a></li>
+  </ol>
+</nav>
+
+<div class="hud" aria-hidden="true">
+  <svg class="hud__lines"><path d=""/><path d=""/><path d=""/></svg>
+  <p class="hud__tag hud__tag--a"></p>
+  <p class="hud__tag hud__tag--b"></p>
+  <p class="hud__tag hud__tag--c"></p>
+</div>
+
+<button class="sound" type="button" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10L5 10H2z"/><path class="sound__wave" d="M11 5.5c1 .7 1.5 1.6 1.5 2.5s-.5 1.8-1.5 2.5"/></svg><span>Sound: Off</span></button>
+
+<p class="telemetry" aria-hidden="true"><span>TEMP <b data-temp>−18.0</b> °C</span><span>RH <b data-rh>4.9</b> %</span></p>
+
+<main>
+  <section class="sec sec--hero" id="vault" aria-labelledby="vault-h">
+    <div class="hero__manifesto">
+      <p class="label" data-scramble>////// Manifesto</p>
+      <p>Gene banks send us a spare copy of their seed. We keep it dry, sealed and frozen at −18&nbsp;°C, so a harvest lost to war, flood or fire can be grown again.</p>
+    </div>
+    <div class="hero__title">
+      <h1 id="vault-h">A seed vault in the permafrost</h1>
+      <p class="hero__fact">90&nbsp;m of rock above the halls. Below freezing with the power off.</p>
+      <p class="scroll-cue" aria-hidden="true">Scroll to enter</p>
+    </div>
+  </section>
+
+  <section class="sec sec--keeping" id="keeping" aria-labelledby="keeping-h">
+    <div class="panel">
+      <p class="label" data-scramble>// Protocol</p>
+      <h2 id="keeping-h">How a seed is kept</h2>
+      <ol class="steps">
+        <li><span class="steps__n">01</span><h3>Dry it</h3><p>Seeds are dried to about 5&nbsp;% moisture, so no ice can form inside them.</p></li>
+        <li><span class="steps__n">02</span><h3>Seal it</h3><p>Each sample goes into a three-layer foil packet, boxed with others from the same bank.</p></li>
+        <li><span class="steps__n">03</span><h3>Freeze it</h3><p>The boxes sit on shelves at −18&nbsp;°C. Only the bank that sent them can take them out.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="sec sec--sample" id="wheat" aria-labelledby="wheat-h" data-sample="0">
+    <div class="panel">
+      <p class="label" data-scramble>// Sample_01</p>
+      <h2 id="wheat-h">Wheat</h2>
+      <p class="latin">Triticum aestivum</p>
+      <p>Grown on more land than any other crop. Old landraces carry the drought and rust resistance that breeders go back to.</p>
+      <dl class="spec">
+        <div><dt>Stored at</dt><dd>−18&nbsp;°C</dd></div>
+        <div><dt>Moisture</dt><dd>5&nbsp;%</dd></div>
+        <div><dt>Estimated life</dt><dd>1,700 years</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sec sec--sample" id="barley" aria-labelledby="barley-h" data-sample="1">
+    <div class="panel">
+      <p class="label" data-scramble>// Sample_02</p>
+      <h2 id="barley-h">Barley</h2>
+      <p class="latin">Hordeum vulgare</p>
+      <p>One of the first crops ever farmed. It ripens further north and higher up than almost any other grain.</p>
+      <dl class="spec">
+        <div><dt>Stored at</dt><dd>−18&nbsp;°C</dd></div>
+        <div><dt>Moisture</dt><dd>5&nbsp;%</dd></div>
+        <div><dt>Estimated life</dt><dd>2,000 years</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sec sec--sample" id="sorghum" aria-labelledby="sorghum-h" data-sample="2">
+    <div class="panel">
+      <p class="label" data-scramble>// Sample_03</p>
+      <h2 id="sorghum-h">Sorghum</h2>
+      <p class="latin">Sorghum bicolor</p>
+      <p>A staple across the dry belts of Africa and Asia, where it grows on rain other grains would die without.</p>
+      <dl class="spec">
+        <div><dt>Stored at</dt><dd>−18&nbsp;°C</dd></div>
+        <div><dt>Moisture</dt><dd>5&nbsp;%</dd></div>
+        <div><dt>Estimated life</dt><dd>20,000 years</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="sec sec--halls" id="halls" aria-labelledby="halls-h">
+    <div class="panel">
+      <p class="label" data-scramble>// Halls</p>
+      <h2 id="halls-h">Two halls, one temperature</h2>
+      <p>If the cooling fails, the permafrost around the halls keeps the seed below freezing for years while it is repaired.</p>
+    </div>
+    <dl class="stats">
+      <div><dt>Held all year</dt><dd>−18&nbsp;°C</dd></div>
+      <div><dt>Rock above the halls</dt><dd>90&nbsp;m</dd></div>
+      <div><dt>Room for samples</dt><dd>2&nbsp;million</dd></div>
+    </dl>
+  </section>
+
+  <section class="sec sec--deposit" id="deposit" aria-labelledby="deposit-h">
+    <div class="panel panel--deposit">
+      <p class="label" data-scramble>// Deposit</p>
+      <h2 id="deposit-h">Send us a spare copy of your seed</h2>
+      <p>Storage is free for public gene banks. The seed stays yours; we only keep it cold.</p>
+      <div class="actions">
+        <a class="btn btn--primary" href="mailto:deposits@rime.example?subject=Deposit%20request">Request a deposit</a>
+        <a class="btn" href="#keeping">Read the protocol</a>
+      </div>
+    </div>
+    <footer class="foot">
+      <p>© 2026 Rime. A design study: the archive is fictional, the seed facts are not.</p>
+      <p><a href="mailto:hello@rime.example">hello@rime.example</a></p>
+    </footer>
+  </section>
+</main>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
